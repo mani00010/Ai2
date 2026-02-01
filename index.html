@@ -1,0 +1,1132 @@
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Video,
+  Wand2,
+  Palette,
+  Settings,
+  Play,
+  Pause,
+  Download,
+  Share2,
+  RefreshCw,
+  ChevronLeft,
+  ChevronRight,
+  Volume2,
+  VolumeX,
+  Music,
+  Mic,
+  Check,
+  Loader2,
+  Sparkles,
+  Film,
+  Zap,
+  Clock,
+  Globe,
+  Type,
+  Image as ImageIcon
+} from 'lucide-react';
+import type { 
+  Script, 
+  VideoStyle, 
+  VoiceSettings, 
+  MusicSettings, 
+  GeneratedVideo,
+  GenerationStep
+} from './types';
+import { 
+  generateScript, 
+  fetchMediaForScene, 
+  getMusicTrackByCategory,
+  FREE_MUSIC_TRACKS 
+} from './services/api';
+
+// Step indicator component
+function StepIndicator({ currentStep }: { currentStep: number }) {
+  const steps = [
+    { num: 1, label: 'Script' },
+    { num: 2, label: 'Style' },
+    { num: 3, label: 'Customize' },
+    { num: 4, label: 'Generate' }
+  ];
+
+  return (
+    <div className="flex items-center justify-center space-x-4 mb-8">
+      {steps.map((step, index) => (
+        <React.Fragment key={step.num}>
+          <div className={`flex items-center ${currentStep >= step.num ? 'opacity-100' : 'opacity-50'}`}>
+            <div className={`w-10 h-10 rounded-full flex items-center justify-center font-bold transition-colors ${
+              currentStep >= step.num 
+                ? 'bg-purple-600 text-white' 
+                : 'bg-gray-300 text-gray-600'
+            }`}>
+              {currentStep > step.num ? <Check className="w-5 h-5" /> : step.num}
+            </div>
+            <span className={`ml-2 font-semibold ${
+              currentStep >= step.num ? 'text-gray-700' : 'text-gray-500'
+            }`}>
+              {step.label}
+            </span>
+          </div>
+          {index < steps.length - 1 && (
+            <div className={`w-16 h-1 ${
+              currentStep > step.num ? 'bg-purple-600' : 'bg-gray-300'
+            }`} />
+          )}
+        </React.Fragment>
+      ))}
+    </div>
+  );
+}
+
+// Style options
+const STYLE_OPTIONS: { id: VideoStyle; name: string; emoji: string; gradient: string; description: string }[] = [
+  { id: 'realistic', name: 'Realistic Cinematic', emoji: '🎬', gradient: 'from-gray-700 to-gray-900', description: 'Professional, photorealistic scenes' },
+  { id: '3d', name: '3D Animation', emoji: '🎮', gradient: 'from-blue-400 to-purple-500', description: 'Modern 3D rendered visuals' },
+  { id: 'cartoon', name: 'Cartoon / Kids', emoji: '🎨', gradient: 'from-yellow-400 to-orange-500', description: 'Colorful, playful illustrations' },
+  { id: 'anime', name: 'Anime', emoji: '⚡', gradient: 'from-pink-400 to-purple-600', description: 'Japanese animation style' },
+  { id: 'minimal', name: 'Minimal / Infographic', emoji: '📊', gradient: 'from-teal-400 to-cyan-500', description: 'Clean, professional graphics' },
+  { id: 'fantasy', name: 'Fantasy', emoji: '🔮', gradient: 'from-purple-600 to-indigo-800', description: 'Magical, ethereal visuals' }
+];
+
+export function App() {
+  // Current step in wizard
+  const [currentStep, setCurrentStep] = useState(1);
+  
+  // Step 1: Script generation
+  const [userPrompt, setUserPrompt] = useState('');
+  const [storyType, setStoryType] = useState('cinematic');
+  const [duration, setDuration] = useState(30);
+  const [language, setLanguage] = useState('en');
+  const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16' | '1:1'>('16:9');
+  const [script, setScript] = useState<Script | null>(null);
+  const [isGeneratingScript, setIsGeneratingScript] = useState(false);
+  
+  // Step 2: Style
+  const [selectedStyle, setSelectedStyle] = useState<VideoStyle>('realistic');
+  
+  // Step 3: Customization
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>({
+    type: 'narrator',
+    tone: 'cheerful',
+    speed: 1,
+    pitch: 1,
+    language: 'en'
+  });
+  const [musicSettings, setMusicSettings] = useState<MusicSettings>({
+    category: 'cinematic',
+    volume: 70
+  });
+  const [subtitles, setSubtitles] = useState(true);
+  const [characterConsistency, setCharacterConsistency] = useState(true);
+  const [transitions, setTransitions] = useState(true);
+  
+  // Step 4: Generation
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generationSteps, setGenerationSteps] = useState<GenerationStep[]>([]);
+  const [generatedVideo, setGeneratedVideo] = useState<GeneratedVideo | null>(null);
+  const [generatedVideos, setGeneratedVideos] = useState<GeneratedVideo[]>([]);
+  
+  // Video playback
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  
+  // Update music track when category changes
+  useEffect(() => {
+    const track = getMusicTrackByCategory(musicSettings.category);
+    if (track) {
+      setMusicSettings(prev => ({
+        ...prev,
+        trackName: track.name,
+        trackUrl: track.url
+      }));
+    }
+  }, [musicSettings.category]);
+
+  // Generate AI script
+  const handleGenerateScript = async () => {
+    if (!userPrompt.trim()) return;
+    
+    setIsGeneratingScript(true);
+    
+    try {
+      const scenes = await generateScript(
+        userPrompt,
+        selectedStyle,
+        duration,
+        storyType,
+        language
+      );
+      
+      const newScript: Script = {
+        id: `script-${Date.now()}`,
+        title: userPrompt.slice(0, 50),
+        topic: userPrompt,
+        style: selectedStyle,
+        duration,
+        language,
+        scenes,
+        createdAt: new Date()
+      };
+      
+      setScript(newScript);
+    } catch (error) {
+      console.error('Script generation failed:', error);
+    } finally {
+      setIsGeneratingScript(false);
+    }
+  };
+
+  // Generate final video
+  const handleGenerateVideo = async () => {
+    if (!script) return;
+    
+    setIsGenerating(true);
+    
+    const steps: GenerationStep[] = [
+      { id: 'script', name: 'Finalizing Script', status: 'pending', progress: 0 },
+      { id: 'images', name: 'Generating Images', status: 'pending', progress: 0 },
+      { id: 'voice', name: 'Creating Voice-Over', status: 'pending', progress: 0 },
+      { id: 'music', name: 'Adding Background Music', status: 'pending', progress: 0 },
+      { id: 'video', name: 'Rendering Video', status: 'pending', progress: 0 },
+      { id: 'export', name: 'Exporting', status: 'pending', progress: 0 }
+    ];
+    
+    setGenerationSteps(steps);
+    
+    const newVideo: GeneratedVideo = {
+      id: `video-${Date.now()}`,
+      name: script.title,
+      script,
+      style: selectedStyle,
+      voiceSettings,
+      musicSettings,
+      videoSettings: {
+        resolution: '1080p',
+        frameRate: 30,
+        aspectRatio,
+        duration,
+        style: selectedStyle,
+        subtitles,
+        characterConsistency,
+        transitions
+      },
+      scenes: script.scenes.map(scene => ({
+        sceneId: scene.id,
+        status: 'pending'
+      })),
+      status: 'generating',
+      progress: 0,
+      createdAt: new Date()
+    };
+    
+    setGeneratedVideo(newVideo);
+    
+    // Simulate generation process
+    for (let i = 0; i < steps.length; i++) {
+      setGenerationSteps(prev => prev.map((s, idx) => 
+        idx === i ? { ...s, status: 'processing' } : s
+      ));
+      
+      // Simulate progress
+      for (let p = 0; p <= 100; p += 10) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        setGenerationSteps(prev => prev.map((s, idx) => 
+          idx === i ? { ...s, progress: p } : s
+        ));
+        
+        newVideo.progress = ((i * 100) + p) / steps.length;
+        setGeneratedVideo({ ...newVideo });
+      }
+      
+      setGenerationSteps(prev => prev.map((s, idx) => 
+        idx === i ? { ...s, status: 'completed', progress: 100 } : s
+      ));
+      
+      // Fetch media for scenes during image generation step
+      if (i === 1) {
+        for (let j = 0; j < script.scenes.length; j++) {
+          const scene = script.scenes[j];
+          try {
+            const media = await fetchMediaForScene(scene, selectedStyle);
+            newVideo.scenes[j] = {
+              ...newVideo.scenes[j],
+              imageUrl: media.imageUrl,
+              videoUrl: media.videoUrl,
+              status: 'completed'
+            };
+            setGeneratedVideo({ ...newVideo });
+          } catch (error) {
+            console.error('Failed to fetch media for scene:', error);
+          }
+        }
+      }
+    }
+    
+    // Complete generation
+    newVideo.status = 'completed';
+    newVideo.progress = 100;
+    newVideo.completedAt = new Date();
+    newVideo.thumbnailUrl = newVideo.scenes[0]?.imageUrl;
+    newVideo.finalVideoUrl = newVideo.scenes.find(s => s.videoUrl)?.videoUrl;
+    
+    setGeneratedVideo(newVideo);
+    setGeneratedVideos(prev => [newVideo, ...prev]);
+    setIsGenerating(false);
+  };
+
+  // Playback controls
+  const togglePlayback = useCallback(() => {
+    if (videoRef.current) {
+      if (isPlaying) {
+        videoRef.current.pause();
+        audioRef.current?.pause();
+      } else {
+        videoRef.current.play();
+        audioRef.current?.play();
+      }
+      setIsPlaying(!isPlaying);
+    }
+  }, [isPlaying]);
+
+  const toggleMute = useCallback(() => {
+    if (videoRef.current) {
+      videoRef.current.muted = !isMuted;
+    }
+    if (audioRef.current) {
+      audioRef.current.muted = !isMuted;
+    }
+    setIsMuted(!isMuted);
+  }, [isMuted]);
+
+  // Download video
+  const handleDownload = () => {
+    if (generatedVideo?.finalVideoUrl) {
+      const link = document.createElement('a');
+      link.href = generatedVideo.finalVideoUrl;
+      link.download = `${generatedVideo.name.replace(/\s+/g, '_')}.mp4`;
+      link.click();
+    }
+  };
+
+  // Share video
+  const handleShare = async () => {
+    if (navigator.share && generatedVideo) {
+      try {
+        await navigator.share({
+          title: generatedVideo.name,
+          text: `Check out this AI-generated video: ${generatedVideo.name}`,
+          url: window.location.href
+        });
+      } catch (error) {
+        console.log('Share cancelled');
+      }
+    } else {
+      navigator.clipboard.writeText(window.location.href);
+      alert('Link copied to clipboard!');
+    }
+  };
+
+  // Navigate steps
+  const goToStep = (step: number) => {
+    if (step >= 1 && step <= 4) {
+      setCurrentStep(step);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      {/* Header */}
+      <header className="bg-gradient-to-r from-purple-600 to-pink-600 text-white shadow-lg">
+        <div className="container mx-auto px-4 py-6">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-3">
+              <Video className="w-10 h-10" />
+              <div>
+                <h1 className="text-2xl font-bold">AI Video Studio</h1>
+                <p className="text-sm opacity-90">Create Stunning Videos in Minutes</p>
+              </div>
+            </div>
+            <div className="flex items-center space-x-4">
+              <div className="bg-white/20 backdrop-blur px-4 py-2 rounded-lg">
+                <span className="text-sm flex items-center">
+                  <Sparkles className="w-4 h-4 mr-2" />
+                  Unlimited & Free
+                </span>
+              </div>
+              <div className="bg-white/20 backdrop-blur px-4 py-2 rounded-lg">
+                <span className="text-sm">{generatedVideos.length} Videos Created</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div className="container mx-auto px-4 py-8">
+        {/* Step Indicator */}
+        <StepIndicator currentStep={currentStep} />
+
+        {/* Step 1: Script Generation */}
+        <AnimatePresence mode="wait">
+          {currentStep === 1 && (
+            <motion.div
+              key="step1"
+              initial={{ opacity: 0, x: -20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 20 }}
+              className="max-w-4xl mx-auto"
+            >
+              <div className="bg-white rounded-xl shadow-lg p-8">
+                <h2 className="text-3xl font-bold text-gray-800 mb-6 flex items-center">
+                  <Wand2 className="w-8 h-8 mr-3 text-purple-600" />
+                  Let's Create Your Video! 🎬
+                </h2>
+
+                <div className="mb-6">
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">
+                    What's your video about?
+                  </label>
+                  <textarea
+                    value={userPrompt}
+                    onChange={(e) => setUserPrompt(e.target.value)}
+                    rows={4}
+                    className="w-full px-4 py-3 border-2 border-gray-300 rounded-lg focus:border-purple-600 focus:outline-none resize-none"
+                    placeholder="Example: A magical adventure where a young girl discovers a hidden portal in her grandmother's attic that leads to a world of talking animals..."
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                  <div>
+                    <label className="block text-sm font-semibold text-gray-700 mb-2">Story Type</label>
+                    <select
+                      value={storyType}
+                      onChange={(e) => setStoryType(e.target.value)}
+                      className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-purple-600 focus:outline-none"
+                    >
+                      <option value="kids">Kids Story</option>
+                      <option value="cinematic">Cinematic</option>
+                      <option value="ad">Advertisement</option>
+                      <option value="educational">Educational</option>
+                      <option value="fantasy">Fantasy</option>
+                      <option value="documentary">Documentary</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-semibold text-gray-700 mb-2">Duration</label>
+                    <select
+                      value={duration}
+                      onChange={(e) => setDuration(Number(e.target.value))}
+                      className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-purple-600 focus:outline-none"
+                    >
+                      <option value={30}>30 seconds</option>
+                      <option value={60}>1 minute</option>
+                      <option value={120}>2 minutes</option>
+                      <option value={300}>5 minutes</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-semibold text-gray-700 mb-2">Language</label>
+                    <select
+                      value={language}
+                      onChange={(e) => setLanguage(e.target.value)}
+                      className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-purple-600 focus:outline-none"
+                    >
+                      <option value="en">English</option>
+                      <option value="es">Spanish</option>
+                      <option value="fr">French</option>
+                      <option value="de">German</option>
+                      <option value="hi">Hindi</option>
+                      <option value="ja">Japanese</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-semibold text-gray-700 mb-2">Aspect Ratio</label>
+                    <select
+                      value={aspectRatio}
+                      onChange={(e) => setAspectRatio(e.target.value as '16:9' | '9:16' | '1:1')}
+                      className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-purple-600 focus:outline-none"
+                    >
+                      <option value="16:9">16:9 Landscape</option>
+                      <option value="9:16">9:16 Vertical</option>
+                      <option value="1:1">1:1 Square</option>
+                    </select>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleGenerateScript}
+                  disabled={!userPrompt.trim() || isGeneratingScript}
+                  className="w-full bg-gradient-to-r from-purple-600 to-pink-600 text-white py-4 rounded-lg font-bold text-lg hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
+                >
+                  {isGeneratingScript ? (
+                    <>
+                      <Loader2 className="w-5 h-5 mr-2 animate-spin" />
+                      Generating Script...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-5 h-5 mr-2" />
+                      Generate Script with AI
+                    </>
+                  )}
+                </button>
+
+                {/* Generated Script Display */}
+                {script && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="mt-6"
+                  >
+                    <div className="border-2 border-purple-200 rounded-lg p-6 bg-purple-50">
+                      <div className="flex justify-between items-center mb-4">
+                        <h3 className="text-xl font-bold text-gray-800 flex items-center">
+                          <Type className="w-5 h-5 mr-2 text-purple-600" />
+                          Generated Script
+                        </h3>
+                        <button
+                          onClick={handleGenerateScript}
+                          className="text-purple-600 hover:text-purple-800 font-semibold text-sm flex items-center"
+                        >
+                          <RefreshCw className="w-4 h-4 mr-1" />
+                          Regenerate
+                        </button>
+                      </div>
+
+                      <div className="space-y-4 max-h-64 overflow-y-auto">
+                        {script.scenes.map((scene, index) => (
+                          <div key={scene.id} className="bg-white p-4 rounded-lg shadow-sm">
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="font-semibold text-purple-600">
+                                Scene {index + 1}: {scene.title}
+                              </span>
+                              <span className="text-sm text-gray-500 flex items-center">
+                                <Clock className="w-3 h-3 mr-1" />
+                                {scene.duration}s
+                              </span>
+                            </div>
+                            <p className="text-gray-700 text-sm mb-2">{scene.description}</p>
+                            <p className="text-gray-600 text-sm italic">
+                              "{scene.voiceOverText}"
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+
+                      <button
+                        onClick={() => goToStep(2)}
+                        className="w-full mt-6 bg-gradient-to-r from-purple-600 to-pink-600 text-white py-3 rounded-lg font-bold hover:opacity-90 transition flex items-center justify-center"
+                      >
+                        Continue to Style Selection
+                        <ChevronRight className="w-5 h-5 ml-2" />
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </div>
+            </motion.div>
+          )}
+
+          {/* Step 2: Style Selection */}
+          {currentStep === 2 && (
+            <motion.div
+              key="step2"
+              initial={{ opacity: 0, x: -20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 20 }}
+              className="max-w-6xl mx-auto"
+            >
+              <div className="bg-white rounded-xl shadow-lg p-8">
+                <h2 className="text-3xl font-bold text-gray-800 mb-6 flex items-center">
+                  <Palette className="w-8 h-8 mr-3 text-purple-600" />
+                  Choose Your Video Style 🎨
+                </h2>
+
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-6">
+                  {STYLE_OPTIONS.map((style) => (
+                    <button
+                      key={style.id}
+                      onClick={() => setSelectedStyle(style.id)}
+                      className={`rounded-lg overflow-hidden border-2 transition-all transform hover:scale-105 ${
+                        selectedStyle === style.id
+                          ? 'border-purple-600 shadow-lg shadow-purple-200'
+                          : 'border-gray-200 hover:border-gray-300'
+                      }`}
+                    >
+                      <div className={`h-40 bg-gradient-to-br ${style.gradient} flex items-center justify-center`}>
+                        <span className="text-5xl">{style.emoji}</span>
+                      </div>
+                      <div className="p-4 bg-white">
+                        <h3 className="font-bold text-gray-800">{style.name}</h3>
+                        <p className="text-sm text-gray-600">{style.description}</p>
+                        {selectedStyle === style.id && (
+                          <div className="mt-2 flex items-center text-purple-600 text-sm font-semibold">
+                            <Check className="w-4 h-4 mr-1" />
+                            Selected
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-8 flex space-x-4">
+                  <button
+                    onClick={() => goToStep(1)}
+                    className="flex-1 bg-gray-300 text-gray-700 py-3 rounded-lg font-bold hover:bg-gray-400 transition flex items-center justify-center"
+                  >
+                    <ChevronLeft className="w-5 h-5 mr-2" />
+                    Back
+                  </button>
+                  <button
+                    onClick={() => goToStep(3)}
+                    className="flex-1 bg-gradient-to-r from-purple-600 to-pink-600 text-white py-3 rounded-lg font-bold hover:opacity-90 transition flex items-center justify-center"
+                  >
+                    Continue to Customization
+                    <ChevronRight className="w-5 h-5 ml-2" />
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+
+          {/* Step 3: Customization */}
+          {currentStep === 3 && (
+            <motion.div
+              key="step3"
+              initial={{ opacity: 0, x: -20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 20 }}
+              className="max-w-6xl mx-auto"
+            >
+              <div className="bg-white rounded-xl shadow-lg p-8">
+                <h2 className="text-3xl font-bold text-gray-800 mb-6 flex items-center">
+                  <Settings className="w-8 h-8 mr-3 text-purple-600" />
+                  Customize Your Video 🎵
+                </h2>
+
+                <div className="grid md:grid-cols-2 gap-8">
+                  {/* Voice Settings */}
+                  <div className="border-2 border-gray-200 rounded-lg p-6">
+                    <h3 className="text-xl font-bold text-gray-800 mb-4 flex items-center">
+                      <Mic className="w-5 h-5 mr-2 text-blue-500" />
+                      Voice-Over Settings
+                    </h3>
+
+                    <div className="space-y-4">
+                      <div>
+                        <label className="block text-sm font-semibold text-gray-700 mb-2">Voice Type</label>
+                        <select
+                          value={voiceSettings.type}
+                          onChange={(e) => setVoiceSettings({ ...voiceSettings, type: e.target.value as VoiceSettings['type'] })}
+                          className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-purple-600 focus:outline-none"
+                        >
+                          <option value="male">Male Voice</option>
+                          <option value="female">Female Voice</option>
+                          <option value="child">Child Voice</option>
+                          <option value="narrator">Professional Narrator</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-semibold text-gray-700 mb-2">Tone</label>
+                        <select
+                          value={voiceSettings.tone}
+                          onChange={(e) => setVoiceSettings({ ...voiceSettings, tone: e.target.value as VoiceSettings['tone'] })}
+                          className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-purple-600 focus:outline-none"
+                        >
+                          <option value="cheerful">Cheerful</option>
+                          <option value="serious">Serious</option>
+                          <option value="excited">Excited</option>
+                          <option value="calm">Calm</option>
+                          <option value="dramatic">Dramatic</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-semibold text-gray-700 mb-2">
+                          Speed: {voiceSettings.speed.toFixed(1)}x
+                        </label>
+                        <input
+                          type="range"
+                          min="0.5"
+                          max="2"
+                          step="0.1"
+                          value={voiceSettings.speed}
+                          onChange={(e) => setVoiceSettings({ ...voiceSettings, speed: parseFloat(e.target.value) })}
+                          className="w-full accent-purple-600"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Music Settings */}
+                  <div className="border-2 border-gray-200 rounded-lg p-6">
+                    <h3 className="text-xl font-bold text-gray-800 mb-4 flex items-center">
+                      <Music className="w-5 h-5 mr-2 text-green-500" />
+                      Background Music
+                    </h3>
+
+                    <div className="space-y-4">
+                      <div>
+                        <label className="block text-sm font-semibold text-gray-700 mb-2">Music Category</label>
+                        <select
+                          value={musicSettings.category}
+                          onChange={(e) => setMusicSettings({ ...musicSettings, category: e.target.value as MusicSettings['category'] })}
+                          className="w-full px-4 py-2 border-2 border-gray-300 rounded-lg focus:border-purple-600 focus:outline-none"
+                        >
+                          <option value="cinematic">Cinematic</option>
+                          <option value="kids">Kids Friendly</option>
+                          <option value="emotional">Emotional</option>
+                          <option value="upbeat">Upbeat</option>
+                          <option value="suspense">Suspense</option>
+                          <option value="none">No Music</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-semibold text-gray-700 mb-2">
+                          Volume: {musicSettings.volume}%
+                        </label>
+                        <input
+                          type="range"
+                          min="0"
+                          max="100"
+                          step="5"
+                          value={musicSettings.volume}
+                          onChange={(e) => setMusicSettings({ ...musicSettings, volume: parseInt(e.target.value) })}
+                          className="w-full accent-purple-600"
+                        />
+                      </div>
+
+                      <div className="bg-purple-50 p-3 rounded-lg">
+                        <p className="text-sm text-gray-700">
+                          <strong>Auto-Selected:</strong>{' '}
+                          {musicSettings.trackName || FREE_MUSIC_TRACKS.find(t => t.category === musicSettings.category)?.name || 'No track'}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Additional Options */}
+                <div className="mt-6 border-2 border-gray-200 rounded-lg p-6">
+                  <h3 className="text-xl font-bold text-gray-800 mb-4 flex items-center">
+                    <Zap className="w-5 h-5 mr-2 text-yellow-500" />
+                    Additional Options
+                  </h3>
+
+                  <div className="grid md:grid-cols-3 gap-4">
+                    <label className="flex items-center space-x-3 cursor-pointer p-3 rounded-lg hover:bg-gray-50">
+                      <input
+                        type="checkbox"
+                        checked={subtitles}
+                        onChange={(e) => setSubtitles(e.target.checked)}
+                        className="w-5 h-5 accent-purple-600"
+                      />
+                      <span className="text-gray-700">Auto Subtitles</span>
+                    </label>
+
+                    <label className="flex items-center space-x-3 cursor-pointer p-3 rounded-lg hover:bg-gray-50">
+                      <input
+                        type="checkbox"
+                        checked={characterConsistency}
+                        onChange={(e) => setCharacterConsistency(e.target.checked)}
+                        className="w-5 h-5 accent-purple-600"
+                      />
+                      <span className="text-gray-700">Character Consistency</span>
+                    </label>
+
+                    <label className="flex items-center space-x-3 cursor-pointer p-3 rounded-lg hover:bg-gray-50">
+                      <input
+                        type="checkbox"
+                        checked={transitions}
+                        onChange={(e) => setTransitions(e.target.checked)}
+                        className="w-5 h-5 accent-purple-600"
+                      />
+                      <span className="text-gray-700">Smooth Transitions</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="mt-8 flex space-x-4">
+                  <button
+                    onClick={() => goToStep(2)}
+                    className="flex-1 bg-gray-300 text-gray-700 py-3 rounded-lg font-bold hover:bg-gray-400 transition flex items-center justify-center"
+                  >
+                    <ChevronLeft className="w-5 h-5 mr-2" />
+                    Back
+                  </button>
+                  <button
+                    onClick={() => goToStep(4)}
+                    className="flex-1 bg-gradient-to-r from-purple-600 to-pink-600 text-white py-3 rounded-lg font-bold hover:opacity-90 transition flex items-center justify-center"
+                  >
+                    Continue to Generate
+                    <ChevronRight className="w-5 h-5 ml-2" />
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+
+          {/* Step 4: Generation */}
+          {currentStep === 4 && (
+            <motion.div
+              key="step4"
+              initial={{ opacity: 0, x: -20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 20 }}
+              className="max-w-6xl mx-auto"
+            >
+              <div className="bg-white rounded-xl shadow-lg p-8">
+                <h2 className="text-3xl font-bold text-gray-800 mb-6 flex items-center">
+                  <Film className="w-8 h-8 mr-3 text-purple-600" />
+                  Generate Your Video 🚀
+                </h2>
+
+                <div className="grid md:grid-cols-2 gap-8">
+                  {/* Video Preview */}
+                  <div>
+                    <div className={`relative bg-black rounded-lg overflow-hidden ${
+                      aspectRatio === '16:9' ? 'aspect-video' : 
+                      aspectRatio === '9:16' ? 'aspect-[9/16] max-h-96 mx-auto' : 
+                      'aspect-square'
+                    }`}>
+                      {generatedVideo?.scenes[0]?.videoUrl ? (
+                        <>
+                          <video
+                            ref={videoRef}
+                            src={generatedVideo.scenes[0].videoUrl}
+                            className="w-full h-full object-cover"
+                            loop
+                            muted={isMuted}
+                            onPlay={() => setIsPlaying(true)}
+                            onPause={() => setIsPlaying(false)}
+                          />
+                          {musicSettings.trackUrl && musicSettings.category !== 'none' && (
+                            <audio
+                              ref={audioRef}
+                              src={musicSettings.trackUrl}
+                              loop
+                            />
+                          )}
+                          <div className="absolute bottom-4 left-4 right-4 flex justify-center space-x-3">
+                            <button
+                              onClick={togglePlayback}
+                              className="p-3 bg-white/90 rounded-full shadow-lg hover:bg-white transition"
+                            >
+                              {isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}
+                            </button>
+                            <button
+                              onClick={toggleMute}
+                              className="p-3 bg-white/90 rounded-full shadow-lg hover:bg-white transition"
+                            >
+                              {isMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+                            </button>
+                          </div>
+                        </>
+                      ) : generatedVideo?.scenes[0]?.imageUrl ? (
+                        <img
+                          src={generatedVideo.scenes[0].imageUrl}
+                          alt="Preview"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-gray-400">
+                          <div className="text-center">
+                            <ImageIcon className="w-16 h-16 mx-auto mb-4 opacity-50" />
+                            <p>Video preview will appear here</p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Video Info */}
+                    {generatedVideo && generatedVideo.status === 'completed' && (
+                      <div className="mt-4 p-4 bg-green-50 border border-green-200 rounded-lg">
+                        <h4 className="font-bold text-green-800 flex items-center">
+                          <Check className="w-5 h-5 mr-2" />
+                          Video Ready!
+                        </h4>
+                        <p className="text-sm text-green-700 mt-1">
+                          Duration: {duration}s | Style: {selectedStyle} | Resolution: 1080p
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Generation Controls */}
+                  <div>
+                    {!isGenerating && !generatedVideo && (
+                      <div className="space-y-6">
+                        <div className="bg-purple-50 p-6 rounded-lg">
+                          <h3 className="font-bold text-gray-800 mb-4">Video Summary</h3>
+                          <div className="space-y-2 text-sm">
+                            <p><strong>Topic:</strong> {script?.topic || userPrompt}</p>
+                            <p><strong>Duration:</strong> {duration} seconds</p>
+                            <p><strong>Style:</strong> {STYLE_OPTIONS.find(s => s.id === selectedStyle)?.name}</p>
+                            <p><strong>Scenes:</strong> {script?.scenes.length || 0}</p>
+                            <p><strong>Voice:</strong> {voiceSettings.type} ({voiceSettings.tone})</p>
+                            <p><strong>Music:</strong> {musicSettings.category}</p>
+                            <p><strong>Format:</strong> {aspectRatio}</p>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={handleGenerateVideo}
+                          disabled={!script}
+                          className="w-full bg-gradient-to-r from-green-500 to-teal-500 text-white py-4 rounded-lg font-bold text-lg hover:opacity-90 transition disabled:opacity-50 flex items-center justify-center"
+                        >
+                          <Sparkles className="w-6 h-6 mr-2" />
+                          Generate Video Now
+                        </button>
+
+                        <p className="text-center text-sm text-gray-500">
+                          ✨ Unlimited generation • 🎁 Free download • 🚀 No watermark
+                        </p>
+                      </div>
+                    )}
+
+                    {/* Generation Progress */}
+                    {isGenerating && (
+                      <div className="space-y-4">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="font-bold text-gray-800">Generating Video...</span>
+                          <span className="text-purple-600 font-semibold">
+                            {Math.round(generatedVideo?.progress || 0)}%
+                          </span>
+                        </div>
+
+                        <div className="w-full bg-gray-200 rounded-full h-3">
+                          <div
+                            className="bg-gradient-to-r from-purple-600 to-pink-600 h-3 rounded-full transition-all duration-300"
+                            style={{ width: `${generatedVideo?.progress || 0}%` }}
+                          />
+                        </div>
+
+                        <div className="space-y-2">
+                          {generationSteps.map((step) => (
+                            <div
+                              key={step.id}
+                              className={`flex items-center p-3 rounded-lg ${
+                                step.status === 'completed' ? 'bg-green-50' :
+                                step.status === 'processing' ? 'bg-purple-50' :
+                                'bg-gray-50'
+                              }`}
+                            >
+                              {step.status === 'completed' ? (
+                                <Check className="w-5 h-5 text-green-500 mr-3" />
+                              ) : step.status === 'processing' ? (
+                                <Loader2 className="w-5 h-5 text-purple-500 mr-3 animate-spin" />
+                              ) : (
+                                <div className="w-5 h-5 border-2 border-gray-300 rounded-full mr-3" />
+                              )}
+                              <span className={`flex-1 ${
+                                step.status === 'completed' ? 'text-green-700' :
+                                step.status === 'processing' ? 'text-purple-700' :
+                                'text-gray-500'
+                              }`}>
+                                {step.name}
+                              </span>
+                              {step.status === 'processing' && (
+                                <span className="text-sm text-purple-600">{step.progress}%</span>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Completed Actions */}
+                    {generatedVideo && generatedVideo.status === 'completed' && (
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-2 gap-3">
+                          <button
+                            onClick={handleDownload}
+                            className="bg-green-500 text-white py-3 rounded-lg font-bold hover:bg-green-600 transition flex items-center justify-center"
+                          >
+                            <Download className="w-5 h-5 mr-2" />
+                            Download Free
+                          </button>
+                          <button
+                            onClick={handleShare}
+                            className="bg-blue-500 text-white py-3 rounded-lg font-bold hover:bg-blue-600 transition flex items-center justify-center"
+                          >
+                            <Share2 className="w-5 h-5 mr-2" />
+                            Share
+                          </button>
+                        </div>
+
+                        <button
+                          onClick={() => {
+                            setGeneratedVideo(null);
+                            setGenerationSteps([]);
+                          }}
+                          className="w-full bg-purple-600 text-white py-3 rounded-lg font-bold hover:bg-purple-700 transition flex items-center justify-center"
+                        >
+                          <RefreshCw className="w-5 h-5 mr-2" />
+                          Generate Another Video
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            setCurrentStep(1);
+                            setScript(null);
+                            setGeneratedVideo(null);
+                            setUserPrompt('');
+                          }}
+                          className="w-full bg-gray-200 text-gray-700 py-3 rounded-lg font-bold hover:bg-gray-300 transition flex items-center justify-center"
+                        >
+                          <Wand2 className="w-5 h-5 mr-2" />
+                          Start New Project
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Scene Gallery */}
+                {generatedVideo && generatedVideo.scenes.length > 0 && (
+                  <div className="mt-8">
+                    <h3 className="font-bold text-gray-800 mb-4 flex items-center">
+                      <Film className="w-5 h-5 mr-2 text-purple-600" />
+                      Generated Scenes
+                    </h3>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                      {generatedVideo.scenes.map((scene, index) => (
+                        <div key={scene.sceneId} className="relative rounded-lg overflow-hidden bg-gray-100">
+                          {scene.imageUrl ? (
+                            <img
+                              src={scene.imageUrl}
+                              alt={`Scene ${index + 1}`}
+                              className="w-full aspect-video object-cover"
+                            />
+                          ) : (
+                            <div className="w-full aspect-video flex items-center justify-center">
+                              <Loader2 className="w-6 h-6 text-gray-400 animate-spin" />
+                            </div>
+                          )}
+                          <div className="absolute bottom-0 left-0 right-0 bg-black/60 text-white text-xs p-2">
+                            Scene {index + 1}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-8 flex space-x-4">
+                  <button
+                    onClick={() => goToStep(3)}
+                    className="flex-1 bg-gray-300 text-gray-700 py-3 rounded-lg font-bold hover:bg-gray-400 transition flex items-center justify-center"
+                  >
+                    <ChevronLeft className="w-5 h-5 mr-2" />
+                    Back to Customize
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Generated Videos History */}
+        {generatedVideos.length > 0 && (
+          <div className="mt-12 max-w-6xl mx-auto">
+            <div className="bg-white rounded-xl shadow-lg p-8">
+              <h3 className="text-2xl font-bold text-gray-800 mb-6 flex items-center">
+                <Video className="w-6 h-6 mr-3 text-purple-600" />
+                Your Generated Videos ({generatedVideos.length})
+              </h3>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {generatedVideos.map((video) => (
+                  <div
+                    key={video.id}
+                    className="border-2 border-gray-200 rounded-lg overflow-hidden hover:border-purple-300 transition cursor-pointer"
+                  >
+                    <div className="aspect-video bg-gray-100">
+                      {video.thumbnailUrl ? (
+                        <img
+                          src={video.thumbnailUrl}
+                          alt={video.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center">
+                          <Video className="w-12 h-12 text-gray-400" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-4">
+                      <h4 className="font-bold text-gray-800 truncate">{video.name}</h4>
+                      <div className="flex items-center justify-between mt-2 text-sm text-gray-500">
+                        <span className="flex items-center">
+                          <Clock className="w-4 h-4 mr-1" />
+                          {video.videoSettings.duration}s
+                        </span>
+                        <span className="flex items-center">
+                          <Globe className="w-4 h-4 mr-1" />
+                          {video.style}
+                        </span>
+                      </div>
+                      <div className="flex gap-2 mt-3">
+                        <button
+                          onClick={() => {
+                            if (video.finalVideoUrl) {
+                              const link = document.createElement('a');
+                              link.href = video.finalVideoUrl;
+                              link.download = `${video.name}.mp4`;
+                              link.click();
+                            }
+                          }}
+                          className="flex-1 bg-green-500 text-white py-2 rounded text-sm font-semibold hover:bg-green-600 transition flex items-center justify-center"
+                        >
+                          <Download className="w-4 h-4 mr-1" />
+                          Download
+                        </button>
+                        <button
+                          className="flex-1 bg-purple-500 text-white py-2 rounded text-sm font-semibold hover:bg-purple-600 transition flex items-center justify-center"
+                        >
+                          <Share2 className="w-4 h-4 mr-1" />
+                          Share
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Footer */}
+      <footer className="bg-gray-900 text-white py-8 mt-12">
+        <div className="container mx-auto px-4 text-center">
+          <div className="flex items-center justify-center mb-4">
+            <Video className="w-8 h-8 mr-2" />
+            <span className="text-xl font-bold">AI Video Studio</span>
+          </div>
+          <p className="text-gray-400 mb-4">
+            Create unlimited AI-generated videos with voice-over, background music, and multiple styles.
+          </p>
+          <div className="flex justify-center space-x-6 text-sm text-gray-400">
+            <span>✅ Unlimited Generation</span>
+            <span>✅ Free Download</span>
+            <span>✅ No Watermark</span>
+            <span>✅ Multiple Styles</span>
+            <span>✅ AI Script Writer</span>
+          </div>
+          <p className="mt-6 text-gray-500 text-sm">
+            © 2024 AI Video Studio. All rights reserved.
+          </p>
+        </div>
+      </footer>
+    </div>
+  );
+}
